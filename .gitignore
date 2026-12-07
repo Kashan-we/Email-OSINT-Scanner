@@ -1,0 +1,33 @@
+# Virtual Environment
+.venv/
+venv/
+env/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest Cache
+.pytest_cache/
+
+# Coverage
+.coverage
+htmlcov/
+
+# Environment Variables and Secrets
+.env
+.env.*
+!.env.example
+
+# Generated Scan Reports
+reports/*.txt
+
+# IDE and Editor
+.vscode/
+.idea/
+
+# Operating System
+.DS_Store
+Thumbs.db
+desktop.ini
