@@ -1,380 +1,162 @@
+<div align="center">
+
 # Email OSINT Scanner
 
-**An Email Intelligence and Domain Analysis Tool built with Python.**
+**Email intelligence and domain analysis from public data sources, in one command.**
 
-Email OSINT Scanner is a Python-based tool designed to analyze email addresses and gather publicly available information through email validation, domain identification, DNS record analysis, email security policy inspection, and selected public account signals.
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-41%20passing-2EA44F?logo=pytest&logoColor=white)
+![Interface](https://img.shields.io/badge/interface-CLI-lightgrey)
+![Data Sources](https://img.shields.io/badge/data-public%20sources%20only-blue)
 
-The project combines multiple analysis techniques into a single automated workflow and generates a structured text report containing the scan results.
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [Project Workflow](#project-workflow)
-- [System Architecture](#system-architecture)
-- [Project Structure](#project-structure)
-- [Technologies Used](#technologies-used)
-- [Installation and Setup](#installation-and-setup)
-- [Running the Project](#running-the-project)
-- [Testing](#testing)
-- [Generated Scan Report](#generated-scan-report)
-- [Limitations](#limitations)
-- [Responsible Usage](#responsible-usage)
-- [Future Improvements](#future-improvements)
-- [Author](#author)
-- [Acknowledgements](#acknowledgements)
+</div>
 
 ---
 
 ## Overview
 
-Email addresses can provide useful technical information about their associated domains and publicly available online presence.
+Email OSINT Scanner takes a single email address and produces a structured report built only from publicly available information. It validates the address, inspects the domain's DNS and email-authentication configuration (SPF and DMARC), and looks for public account signals on selected platforms.
 
-Email OSINT Scanner automates several analysis operations to collect and organize this information.
+The tool is deliberately conservative about what it claims. Every check returns one of four explicit statuses, so a result you can verify is never confused with one you cannot:
 
-The scanner performs the following operations:
-
-1. Validates the email address format.
-2. Extracts the username and domain.
-3. Identifies the email provider.
-4. Performs DNS record analysis.
-5. Extracts SPF and DMARC policy information.
-6. Checks selected public account-related signals.
-7. Generates a structured scan report.
-
-The objective is to provide a simple, modular, and extensible email intelligence tool while maintaining clear distinctions between verified results, unavailable information, and inconclusive checks.
-
----
-
-## Key Features
-
-### 1. Email Validation
-
-- Validates email address syntax using the `email-validator` library.
-- Detects incorrectly formatted email addresses.
-- Separates syntax validation from DNS analysis.
-
-**Note:** Successful validation does not confirm that the mailbox exists.
-
-### 2. Domain Analysis
-
-Extracts information associated with the submitted email address:
-
-- Username
-- Domain name
-- Email provider
-- Provider classification
-- Domain extension
-
-### 3. DNS Analysis
-
-Uses `dnspython` to retrieve and analyze DNS records.
-
-Supported DNS checks include:
-
-| Record Type | Purpose |
+| Status | Meaning |
 |---|---|
-| MX | Identifies mail exchange servers. |
-| IPv4 (A) | Retrieves IPv4 addresses. |
-| IPv6 (AAAA) | Retrieves IPv6 addresses. |
-| NS | Identifies authoritative name servers. |
-| TXT | Retrieves text-based DNS records. |
-| SPF | Extracts Sender Policy Framework information. |
-| DMARC | Extracts Domain-based Message Authentication, Reporting and Conformance information. |
+| `FOUND` | A public signal or record was found. |
+| `NOT_FOUND` | Nothing matched. This does not prove an account does not exist. |
+| `UNKNOWN` | The check was inconclusive (rate limit, access denied, unexpected response). |
+| `ERROR` | The request failed (timeout, connection problem). |
 
-The scanner also handles different DNS outcomes, including missing records, nonexistent domains, timeouts, and DNS server errors.
+## Features
 
-### 4. SPF Analysis
+- **Syntax validation** using `email-validator`, kept separate from DNS lookups.
+- **Domain profiling**: username, domain, known provider (Gmail, Outlook, Yahoo, iCloud, Proton, Zoho and others), and TLD.
+- **DNS analysis** with `dnspython`: MX, A, AAAA, NS and TXT records, with distinct handling for missing records, non-existent domains, timeouts and server failures.
+- **SPF parsing**: version, mechanisms, qualifiers, `include` domains, IPv4/IPv6 ranges, `redirect`, other modifiers, and the final `all` policy. Multiple SPF records are detected and flagged.
+- **DMARC parsing**: `p`, `sp`, `rua`, `ruf`, `pct`, `adkim`, `aspf`, `fo`, report interval, and all remaining tags.
+- **Public account signals**: Gravatar (SHA-256 email hash lookup) and GitHub (public commit search by author email).
+- **Per-platform rate limiting**: sliding window, 5 requests per 60 seconds per platform, using a monotonic clock.
+- **Timestamped text reports** with a scan summary, plain-language status interpretations, and a limitations section.
 
-Extracts information from available SPF records, including:
+## Architecture
 
-- SPF version
-- Mechanisms
-- Qualifiers
-- Included domains
-- IPv4 and IPv6 address ranges
-- Redirect directives
-- Other modifiers
-- Final policy mechanism
+The project is a flat set of single-responsibility modules. `main.py` orchestrates the flow and owns all terminal output; every other module is independent of the CLI and can be imported on its own.
 
-The extracted information helps understand the domain's published email-sending policy.
+```mermaid
+flowchart LR
+    CLI["main.py<br/>CLI orchestration"]
 
-### 5. DMARC Analysis
+    CLI --> V["email_validation.py<br/>Syntax validation"]
+    CLI --> D["domain_analyzer.py<br/>Domain, DNS, SPF, DMARC"]
+    CLI --> A["account_checker.py<br/>Platform registry and checkers"]
+    CLI --> R["report_generator.py<br/>Text report builder"]
 
-Analyzes available DMARC records and extracts:
+    A --> L["rate_limit_manager.py<br/>Sliding-window limiter"]
 
-- Policy (`p`)
-- Subdomain policy (`sp`)
-- Aggregate reporting addresses (`rua`)
-- Forensic reporting addresses (`ruf`)
-- Percentage (`pct`)
-- Alignment settings (`adkim`, `aspf`)
-- Failure reporting options (`fo`)
-- Other available tags
+    D -.-> DNS[("DNS resolvers")]
+    A -.-> GR[("Gravatar API")]
+    A -.-> GH[("GitHub API")]
+    R -.-> OUT[["reports/*.txt"]]
+```
 
-### 6. Public Account Signal Checks
-
-The scanner currently checks two public services.
-
-**Gravatar**
-
-- Uses the email address's SHA-256 hash.
-- Queries the Gravatar public profile API.
-- Identifies whether a matching public profile signal is available.
-
-**GitHub**
-
-- Uses GitHub's public commit search API.
-- Searches for publicly available commits associated with the submitted author email.
-- Identifies matching public commit metadata.
-
-These checks provide public signals only and do not establish account ownership or identity.
-
-### 7. Rate Limiting
-
-Includes a custom rate-limiting manager.
-
-- Maximum of 5 requests per platform.
-- 60-second request window.
-- Independent limits for different platforms.
-- Uses Python's monotonic clock.
-- Maintains request history in memory.
-
-### 8. Automated Report Generation
-
-Automatically generates a structured `.txt` report after a scan.
-
-The report contains:
-
-- Scan date and time
-- Submitted email address
-- Domain information
-- DNS analysis results
-- SPF and DMARC information
-- Public account check results
-- Scan summary
-- Important limitations
-
----
-
-## Project Workflow
-
-The following diagram represents the main execution flow of the application.
+### Execution flow
 
 ```mermaid
 flowchart TD
-    A([Start Application]) --> B[/Enter Email Address/]
-    B --> C{Email Format Valid?}
-
-    C -- No --> D[Display Validation Error]
-    D --> Z([End])
-
-    C -- Yes --> E[Analyze Email and Domain]
-    E --> F[Identify Username and Provider]
-
-    F --> G[Perform DNS Analysis]
-
-    G --> H[Check MX Records]
-    H --> I[Check IPv4 and IPv6]
-    I --> J[Check Name Servers]
-    J --> K[Retrieve TXT Records]
-
-    K --> L[Analyze SPF Policy]
-    L --> M[Analyze DMARC Policy]
-
-    M --> N[Check Gravatar]
-    N --> O[Check GitHub Public Commit Metadata]
-
-    O --> P[Collect Analysis Results]
-    P --> Q[Generate Text Report]
-
-    Q --> R[Display Scan Summary]
-    R --> S([End])
+    S([Start]) --> IN[/Enter email address/]
+    IN --> VAL{Valid syntax?}
+    VAL -- No --> ERR[Show error] --> E([End])
+    VAL -- Yes --> DOM[Extract username, domain, provider]
+    DOM --> DNS[Resolve MX, A, AAAA, NS, TXT]
+    DNS --> POL[Parse SPF and DMARC policies]
+    POL --> ACC[Run registered account checks]
+    ACC --> REP[Generate timestamped report]
+    REP --> E
 ```
 
-### Workflow Explanation
+### Modules
 
-| Stage | Operation | Description |
-|---|---|---|
-| 1 | Input | Accepts an email address from the user. |
-| 2 | Validation | Checks whether the email address has valid syntax. |
-| 3 | Domain Analysis | Extracts the username, domain, provider, and extension. |
-| 4 | DNS Analysis | Retrieves MX, A, AAAA, NS, and TXT records. |
-| 5 | SPF Analysis | Extracts information from published SPF records. |
-| 6 | DMARC Analysis | Extracts information from published DMARC records. |
-| 7 | Account Checks | Queries Gravatar and GitHub for public signals. |
-| 8 | Report Generation | Saves the collected results into a structured text file. |
-| 9 | Output | Displays the analysis results and report location. |
-
----
-
-## System Architecture
-
-The project follows a modular architecture in which each Python file is responsible for a specific operation.
-
-### Module Responsibilities
-
-| File | Responsibility |
+| Module | Responsibility |
 |---|---|
-| `main.py` | Controls the application workflow and displays results. |
-| `email_validation.py` | Validates email address syntax. |
-| `domain_analyzer.py` | Analyzes email domains and retrieves DNS information, including SPF and DMARC data. |
-| `account_checker.py` | Checks public Gravatar and GitHub signals. |
-| `rate_limit_manager.py` | Controls request frequency for external services. |
-| `report_generator.py` | Generates structured text scan reports. |
+| `main.py` | Entry point. Reads input, runs each stage, prints results, triggers report generation. |
+| `email_validation.py` | Syntax-only validation (`check_deliverability=False`). |
+| `domain_analyzer.py` | Domain profiling, centralized DNS resolution, SPF and DMARC extraction and parsing. |
+| `account_checker.py` | Standardized result format, HTTP error mapping, platform checkers, and the `PLATFORM_REGISTRY` consumed by `discover_accounts()`. |
+| `rate_limit_manager.py` | `RateLimitManager`: in-memory sliding-window limiter keyed by platform. |
+| `report_generator.py` | Builds the report sections and writes the file to `reports/`. |
 
-### Module Interaction
+### Extending the scanner
 
-```mermaid
-flowchart TD
-    A[main.py] --> B[email_validation.py]
-    A --> C[domain_analyzer.py]
-    A --> D[account_checker.py]
-    A --> E[report_generator.py]
+Account checks are registry-driven. To add a platform, write a function that returns the standard result dictionary (`platform`, `status`, `message`) and add an entry to `PLATFORM_REGISTRY` in `account_checker.py`:
 
-    D --> F[rate_limit_manager.py]
-
-    C --> G[DNS Resolver]
-    D --> H[Gravatar API]
-    D --> I[GitHub API]
-
-    B --> A
-    C --> A
-    D --> A
-
-    E --> J[Generated TXT Report]
+```python
+PLATFORM_REGISTRY = [
+    {"platform": "Gravatar", "category": "Social Media", "checker": check_gravatar},
+    {"platform": "GitHub",   "category": "Development",  "checker": check_github_email},
+]
 ```
 
----
+No changes to `main.py` or `report_generator.py` are needed.
 
 ## Project Structure
 
 ```text
 Email-OSINT-Scanner/
-│
-├── main.py
-│
-├── email_validation.py
-├── domain_analyzer.py
-├── account_checker.py
-├── rate_limit_manager.py
-├── report_generator.py
-│
-├── requirements.txt
-├── requirements-dev.txt
-├── .gitignore
-│
+├── main.py                  # CLI entry point
+├── email_validation.py      # Email syntax validation
+├── domain_analyzer.py       # Domain, DNS, SPF and DMARC analysis
+├── account_checker.py       # Public account signal checks
+├── rate_limit_manager.py    # Per-platform rate limiting
+├── report_generator.py      # Report generation
 ├── tests/
 │   ├── test_email_validation.py
 │   ├── test_domain_analyzer.py
 │   ├── test_dns_handling.py
 │   ├── test_account_checker.py
-│   ├── test_report_generator.py
-│   └── test_rate_limit_manager.py
-│
-└── reports/
-    └── Generated scan reports
+│   ├── test_rate_limit_manager.py
+│   └── test_report_generator.py
+├── reports/                 # Generated reports (git-ignored, created on demand)
+├── requirements.txt
+├── requirements-dev.txt
+└── .gitignore
 ```
 
-**Note:** The `reports/` directory is created automatically when required. Generated report files are excluded from Git using `.gitignore`.
-
-The virtual environment (`.venv/`), Python cache files, and pytest cache are also excluded from version control.
-
----
-
-## Technologies Used
-
-| Technology | Purpose |
-|---|---|
-| Python 3.12 | Core programming language |
-| dnspython | DNS record resolution |
-| Requests | HTTP requests to public APIs |
-| email-validator | Email syntax validation |
-| hashlib | SHA-256 email hashing |
-| pytest | Automated testing |
-| Git | Version control |
-| GitHub | Source code hosting |
-
----
-
-## Installation and Setup
+## Getting Started
 
 ### Prerequisites
 
-Make sure the following are installed:
-
 - Python 3.12 or later
 - Git
-- Internet connection
-- Terminal or command-line interface
+- An internet connection
 
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/kashan-we/Email-OSINT-Scanner.git
-```
-
-Navigate into the project directory:
+### Installation
 
 ```bash
+git clone https://github.com/Kashan-we/Email-OSINT-Scanner.git
 cd Email-OSINT-Scanner
-```
 
-### 2. Create a Virtual Environment
-
-```bash
 python -m venv .venv
 ```
 
-### 3. Activate the Virtual Environment
+Activate the virtual environment:
 
-**Windows (Git Bash):**
+| Platform | Command |
+|---|---|
+| Linux / macOS | `source .venv/bin/activate` |
+| Windows (PowerShell / CMD) | `.venv\Scripts\activate` |
+| Windows (Git Bash) | `source .venv/Scripts/activate` |
 
-```bash
-source .venv/Scripts/activate
-```
-
-**Windows (Command Prompt):**
-
-```cmd
-.venv\Scripts\activate
-```
-
-**Linux/macOS:**
+Install dependencies:
 
 ```bash
-source .venv/bin/activate
+pip install -r requirements.txt        # runtime
+pip install -r requirements-dev.txt    # runtime + pytest
 ```
 
-### 4. Install Dependencies
-
-For normal application usage:
-
-```bash
-pip install -r requirements.txt
-```
-
-To install development dependencies, including pytest:
-
-```bash
-pip install -r requirements-dev.txt
-```
-
----
-
-## Running the Project
-
-After installing the dependencies, execute:
+### Usage
 
 ```bash
 python main.py
 ```
-
-Enter an email address when prompted.
-
-Example:
 
 ```text
 =======================================================
@@ -382,145 +164,83 @@ Example:
           Email Intelligence & Domain Analysis
 =======================================================
 
-Enter email address: example@gmail.com
+Enter email address: user@example.com
 ```
 
-The scanner will begin its analysis and display the results in the terminal.
+Results are printed to the terminal and saved to `reports/`.
 
-A text report will also be generated inside the `reports/` directory.
+### Reports
 
----
+Each scan writes a uniquely named file:
+
+```text
+reports/email_scan_<sanitized_email>_<YYYYMMDD_HHMMSS_microseconds>.txt
+```
+
+A report contains the scan summary, domain analysis, MX / IP / NS / TXT results, parsed SPF and DMARC policies, account check results, and a list of limitations. Reports can contain personal data, so they are excluded from version control by default.
 
 ## Testing
-
-The project includes an automated test suite built using `pytest`.
-
-Tests cover:
-
-- Email validation
-- Domain analysis
-- SPF and DMARC parsing
-- DNS error handling
-- Public account checks
-- API response handling
-- Rate limiting
-- Report generation
-
-### Run All Tests
 
 ```bash
 python -m pytest -v
 ```
 
-### Current Test Results
+| Test module | Tests | Covers |
+|---|---:|---|
+| `test_email_validation.py` | 10 | Valid and invalid address formats |
+| `test_domain_analyzer.py` | 8 | Domain profiling, SPF and DMARC parsing |
+| `test_dns_handling.py` | 5 | Missing records, timeouts, DNS errors |
+| `test_account_checker.py` | 8 | Gravatar and GitHub responses, error mapping |
+| `test_rate_limit_manager.py` | 5 | Window limits, expiry, wait time |
+| `test_report_generator.py` | 5 | Report structure and content |
+| **Total** | **41** | |
 
-The current verified test suite contains:
+External services and DNS failures are mocked, so the suite runs offline and passing tests do not imply the live services are reachable.
 
-| Test Module | Tests |
-|---|---:|
-| Email Validation | 10 |
-| Domain Analysis | 8 |
-| DNS Handling | 5 |
-| Account Checker | 8 |
-| Report Generator | 5 |
-| Rate Limit Manager | 5 |
-| **Total** | **41** |
+## Technology Stack
 
-**Latest verified result: 41 passed, 0 failed.**
-
-The test suite uses mocked responses for external services and DNS scenarios where appropriate. Passing tests do not imply that every external service is currently reachable.
-
----
-
-## Generated Scan Report
-
-After completing the analysis, the application generates a timestamped text report.
-
-Example directory:
-
-```text
-reports/
-│
-├── scan_report_2026-12-07_13-30-00.txt
-├── scan_report_2026-12-07_14-15-00.txt
-└── ...
-```
-
-The exact filenames depend on the scan date and time.
-
-The report organizes the results into readable sections, making it easier to review and understand the collected information.
-
----
+| Component | Technology |
+|---|---|
+| Language | Python 3.12 |
+| DNS resolution | [dnspython](https://www.dnspython.org/) 2.9.2 |
+| HTTP client | [Requests](https://requests.readthedocs.io/) 2.34.2 |
+| Email validation | [email-validator](https://pypi.org/project/email-validator/) 2.4.0 |
+| Testing | [pytest](https://docs.pytest.org/) 9.2.0 |
 
 ## Limitations
 
-Email OSINT Scanner is designed for technical email and domain analysis. It does not guarantee the discovery of every online account associated with an email address.
-
-Important limitations:
-
-- Valid email syntax does not guarantee that a mailbox exists.
+- Valid syntax does not prove a mailbox exists; deliverability is intentionally not checked.
 - DNS records describe domain configuration, not mailbox activity.
-- A `NOT_FOUND` result does not prove that an online account does not exist.
-- A Gravatar match only indicates an available public profile signal.
-- GitHub commit metadata does not prove account ownership.
-- SPF and DMARC parsers extract published information but are not complete RFC compliance validators.
-- SPF extraction does not evaluate whether a particular sending server is authorized.
-- The scanner does not currently perform data breach searches or comprehensive website registration discovery.
-- Rate limiting is maintained in memory and resets when the application restarts.
+- `NOT_FOUND` does not prove an account does not exist.
+- A Gravatar or GitHub match is a public signal, not proof of identity or ownership.
+- SPF and DMARC parsers extract published data. They are not RFC compliance validators, and SPF authorization is not evaluated.
+- Data breach lookups and broad website registration discovery are not performed.
+- Rate limiting is in memory and resets when the program restarts.
+- GitHub's unauthenticated search API has its own limits and may return `UNKNOWN` under load.
 
----
+## Responsible Use
 
-## Responsible Usage
+This project is intended for education, cybersecurity learning and authorized OSINT research. Only analyze addresses you have a legitimate reason to investigate, respect the terms and rate limits of the services queried, handle results as personal data, and follow applicable privacy laws. The tool queries public sources only and never accesses private accounts or inboxes.
 
-This project is intended for educational purposes, cybersecurity learning, and authorized OSINT research.
+## Roadmap
 
-Users should:
-
-- Analyze email addresses only when they have a legitimate reason.
-- Respect the terms and rate limits of external services.
-- Avoid using collected information for harassment, unauthorized profiling, or malicious activities.
-- Handle personal information responsibly.
-- Follow applicable privacy laws and regulations.
-
-The tool only queries selected public information sources and does not access private accounts or inboxes.
-
----
-
-## Future Improvements
-
-Potential enhancements for future versions include:
-
-- Additional public account signal integrations.
-- More comprehensive email security analysis.
-- Improved SPF and DMARC validation.
-- JSON and HTML report formats.
-- A graphical user interface.
-- Better logging and diagnostic information.
-- Configurable scanning options.
-- Expanded automated test coverage.
-
-These are planned improvements and are not represented as currently implemented features.
-
----
+- Register additional platforms (a GitLab public-email checker is already implemented in `account_checker.py` and is not yet enabled in the registry)
+- JSON and HTML report formats
+- Configurable scan options and logging
+- Optional GUI
+- Broader test coverage
 
 ## Author
 
 **Abdul Hayi**
+B.Tech Computer Science and Engineering
 
-B.Tech Computer Science and Engineering Student
-
-GitHub: [kashan-we](https://github.com/kashan-we)
-
----
-
-## Acknowledgements
-
-- [Python](https://www.python.org/)
-- [dnspython](https://www.dnspython.org/)
-- [Requests](https://requests.readthedocs.io/)
-- [email-validator](https://pypi.org/project/email-validator/)
-- [pytest](https://docs.pytest.org/)
+[![GitHub](https://img.shields.io/badge/GitHub-Kashan--we-181717?logo=github&logoColor=white)](https://github.com/Kashan-we)
 
 ---
 
-**Email OSINT Scanner — Email Intelligence & Domain Analysis Tool**
+<div align="center">
+
+Built with Python for learning and authorized research.
+
+</div>
