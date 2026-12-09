@@ -323,3 +323,166 @@ def check_github_email(email):
             "ERROR",
             "An HTTP request error occurred."
         )
+# ==================================================
+# GITLAB PUBLIC EMAIL CHECK
+# ==================================================
+
+def check_gitlab_email(email):
+
+    email = email.strip().lower()
+
+    if not rate_limiter.allow_request(
+        "GitLab",
+        max_requests=5,
+        window_seconds=60
+    ):
+
+        wait_time = rate_limiter.get_wait_time(
+            "GitLab",
+            60
+        )
+
+        return create_result(
+            "GitLab",
+            "UNKNOWN",
+            f"Local rate limit reached. Try again in {wait_time} seconds."
+        )
+
+    url = "https://gitlab.com/api/v4/users"
+
+    params = {
+        "search": email,
+        "per_page": 100
+    }
+
+    try:
+
+        response = requests.get(
+            url,
+            params=params,
+            timeout=REQUEST_TIMEOUT
+        )
+
+        if response.status_code == 200:
+
+            try:
+                data = response.json()
+
+            except ValueError:
+
+                return create_result(
+                    "GitLab",
+                    "UNKNOWN",
+                    "GitLab returned invalid JSON."
+                )
+
+            if not isinstance(data, list):
+
+                return create_result(
+                    "GitLab",
+                    "UNKNOWN",
+                    "Unexpected GitLab response structure."
+                )
+
+            for user in data:
+
+                if not isinstance(user, dict):
+                    continue
+
+                public_email = user.get("public_email")
+
+                if (
+                    isinstance(public_email, str)
+                    and public_email.strip().lower() == email
+                ):
+
+                    return create_result(
+                        "GitLab",
+                        "FOUND",
+                        "An exact public email match was found."
+                    )
+
+            return create_result(
+                "GitLab",
+                "NOT_FOUND",
+                "No exact public email match was found."
+            )
+
+        return handle_http_error(
+            "GitLab",
+            response.status_code
+        )
+
+    except requests.exceptions.Timeout:
+
+        return create_result(
+            "GitLab",
+            "ERROR",
+            "GitLab request timed out."
+        )
+
+    except requests.exceptions.ConnectionError:
+
+        return create_result(
+            "GitLab",
+            "ERROR",
+            "Could not connect to GitLab API."
+        )
+
+    except requests.exceptions.RequestException:
+
+        return create_result(
+            "GitLab",
+            "ERROR",
+            "An HTTP request error occurred."
+        )
+# ==================================================
+# PLATFORM REGISTRY
+# ==================================================
+
+PLATFORM_REGISTRY = [
+    {
+        "platform": "Gravatar",
+        "category": "Social Media",
+        "checker": check_gravatar
+    },
+    {
+        "platform": "GitHub",
+        "category": "Development",
+        "checker": check_github_email
+    }
+]
+
+
+# ==================================================
+# CENTRAL ACCOUNT DISCOVERY ENGINE
+# ==================================================
+
+def discover_accounts(email):
+
+    results = []
+
+    for platform_info in PLATFORM_REGISTRY:
+
+        platform = platform_info["platform"]
+        category = platform_info["category"]
+        checker = platform_info["checker"]
+
+        try:
+
+            result = checker(email)
+
+            result["category"] = category
+
+            results.append(result)
+
+        except Exception:
+
+            results.append({
+                "platform": platform,
+                "category": category,
+                "status": "ERROR",
+                "message": "Platform check could not be completed."
+            })
+
+    return results

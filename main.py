@@ -7,10 +7,7 @@ from domain_analyzer import (
     analyze_spf_policy
 )
 
-from account_checker import (
-    check_gravatar,
-    check_github_email
-)
+from account_checker import discover_accounts
 
 from report_generator import generate_report
 
@@ -294,35 +291,14 @@ def display_account_analysis(email):
 
     print("[*] Checking public platform information...")
 
-    results = []
+    results = discover_accounts(email)
 
-    platforms = [
-        ("Gravatar", check_gravatar),
-        ("GitHub", check_github_email)
-    ]
+    for result in results:
 
-    for platform, checker in platforms:
-
-        try:
-
-            result = checker(email)
-            results.append(result)
-
-            print(f"\nPlatform: {result['platform']}")
-            print(f"Status: {result['status']}")
-            print(f"Message: {result['message']}")
-
-        except Exception as error:
-
-            print(f"\nPlatform: {platform}")
-            print("Status: ERROR")
-            print(f"Message: Platform check failed ({type(error).__name__})")
-
-            results.append({
-                "platform": platform,
-                "status": "ERROR",
-                "message": "Platform check could not be completed."
-            })
+        print(f"\nCategory: {result['category']}")
+        print(f"Platform: {result['platform']}")
+        print(f"Status: {result['status']}")
+        print(f"Message: {result['message']}")
 
     return results
 
